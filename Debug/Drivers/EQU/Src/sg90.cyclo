@@ -1,0 +1,4 @@
+../Drivers/EQU/Src/sg90.c:3:13:SG90_Update_PWM	4
+../Drivers/EQU/Src/sg90.c:8:6:SG90_Init	1
+../Drivers/EQU/Src/sg90.c:30:6:SG90_Set_Angle_Target	3
+../Drivers/EQU/Src/sg90.c:42:6:SG90_Update_Angle	6
