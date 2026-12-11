@@ -1,3 +1,0 @@
-../Core/Src/pid.c:3:6:PID_Init	1
-../Core/Src/pid.c:28:6:PID_SetTarget	1
-../Core/Src/pid.c:32:7:PID_Compute	5
