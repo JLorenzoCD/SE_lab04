@@ -4,8 +4,17 @@
 // (Sin cambios)
 static void delay_us_approx(uint32_t us)
 {
-    volatile uint32_t count = us * (SystemCoreClock / 1000000 / 20);
-    while(count--);
+    uint32_t cycles_per_us = SystemCoreClock / 1000000U;
+    if (cycles_per_us == 0U)
+    {
+        cycles_per_us = 1U;
+    }
+
+    volatile uint32_t count = (us * cycles_per_us) / 20U;
+    while (count > 0U)
+    {
+        count--;
+    }
 }
 
 /**
@@ -77,6 +86,11 @@ void hcsr04_init(HCSR04_HandleTypeDef* sensor){
  */
 void hcsr04_start_measurement(HCSR04_HandleTypeDef* sensor)
 {
+    if (sensor == NULL || sensor->htim == NULL)
+    {
+        return;
+    }
+
     // Resetear el flag de datos
     sensor->_data_ready = 0;
 
@@ -93,12 +107,9 @@ void hcsr04_start_measurement(HCSR04_HandleTypeDef* sensor)
         return; // Canal no válido
     }
 
-    // 3. HABILITAR la interrupción de Input Capture
+    // 3. HABILITAR la interrupción de Input Capture solo en este canal
     if (HAL_TIM_IC_Start_IT(sensor->htim, sensor->IC_Channel) != HAL_OK)
     {
-		HAL_TIM_IC_DeInit(sensor->htim);
-		HAL_TIM_IC_Init(sensor->htim);
-    	// Manejar error
         return;
     }
 

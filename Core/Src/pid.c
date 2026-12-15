@@ -1,5 +1,7 @@
 #include "pid.h"
 
+#include <stddef.h>
+
 void PID_Init(PID_Controller *pid,
 		float kp, float ki, float kd,
 		float dt,
@@ -27,6 +29,14 @@ void PID_Init(PID_Controller *pid,
 
 void PID_SetTarget(PID_Controller *pid, float target) {
 	pid->target = target;
+}
+
+void PID_SetTunings(PID_Controller *pid, float kp, float ki, float kd) {
+	if (pid == NULL) return;
+
+	pid->kp = kp;
+	pid->ki = ki;
+	pid->kd = kd;
 }
 
 float PID_Compute(PID_Controller *pid, float curr_position) {

@@ -27,6 +27,7 @@ void PID_Init(PID_Controller *pid,
 		float integral_min, float integral_max
 		);
 void PID_SetTarget(PID_Controller *pid, float target);
+void PID_SetTunings(PID_Controller *pid, float kp, float ki, float kd);
 float PID_Compute(PID_Controller *pid, float current_position);
 
 #endif /* __PID_H */

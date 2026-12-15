@@ -13,7 +13,7 @@ void SG90_Init(
 		) {
 	HAL_TIM_PWM_Start(hsg90->htim, hsg90->channel);
 
-	hsg90->current_angle = 0;
+	hsg90->current_angle = 165;
 	hsg90->_target_angle = 0;
 	hsg90->is_moving = false;
 	hsg90->speed_delay_ms = 10;

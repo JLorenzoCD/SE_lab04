@@ -1,9 +1,15 @@
 #include "bsp.h"
 
+#include <stdio.h>
+#include <string.h>
+
 #include "stm32f4xx_hal.h"
 #include "main.h"
 #include "tim.h"
+#include "usb_device.h"
 #include "gpio.h"
+
+#include "usbd_cdc_if.h"
 
 #include "sg90.h"
 #include "HC_SR04.h"
@@ -15,10 +21,12 @@ extern Distancia APP_distancia;
 #define HCSR04_MEASUREMENT_INTERVAL_MS 60
 #define HCSR04_TIMEOUT_ECO_MS 80
 
-#define SG90_MAX_ANGLE 180
+#define SG90_MAX_ANGLE 270
 #define SG90_PWM_MIN_PULSE 500
 #define SG90_PWM_MAX_PULSE 2500
-#define SG90_DELAY_IN_MS_PER_DEGREE 10
+#define SG90_DELAY_IN_MS_PER_DEGREE 12
+
+#define TELEMETRIA_MS 500
 
 // Perifericos
 HCSR04_HandleTypeDef hcsr04_medidor_dist;
@@ -26,7 +34,13 @@ SG90_HandleTypeDef sg90_servo_motor;
 
 // Variables de estado
 volatile uint32_t hcsr04_last_tick_read = 0;
+volatile uint32_t hcsr04_start_tick = 0;
 volatile bool hcsr04_is_measurement = false;
+
+// Variables para la entrada y salida del USB
+extern volatile uint8_t usb_cmd_ready;
+extern char usb_cmd_line[];
+volatile uint32_t last_tick_telemetria = 0;
 
 void SystemClock_Config(void);
 void Error_Handler(void);
@@ -42,6 +56,7 @@ BSP_State BSP_Init() {
 	/* Initialize all configured peripherals */
 	MX_GPIO_Init();
 	MX_TIM2_Init();
+	MX_USB_DEVICE_Init();
 
 	if (HAL_TIM_IC_Start_IT(&htim2, TIM_CHANNEL_1) != HAL_OK) {
 		return BSP_ERROR;
@@ -108,7 +123,8 @@ void BSP_DISTANCIA_StartMeasurement() {
 		Error_Handler();
 	}
 
-	hcsr04_is_measurement = 1;
+	hcsr04_is_measurement = true;
+	hcsr04_start_tick = HAL_GetTick();
 	hcsr04_start_measurement((HCSR04_HandleTypeDef*)APP_distancia);
 }
 
@@ -127,7 +143,7 @@ float BSP_DISTANCIA_GetDistance() {
 		Error_Handler();
 	}
 
-	hcsr04_is_measurement = 0;
+	hcsr04_is_measurement = false;
 	hcsr04_last_tick_read = HAL_GetTick();
 
 	float distancia_cm = hcsr04_get_distance_cm((HCSR04_HandleTypeDef*)APP_distancia);
@@ -141,7 +157,7 @@ bool BSP_DISTANCIA_IsTimeout() {
 	}
 
 	bool is_timeout = hcsr04_is_measurement
-			&& (HAL_GetTick() - hcsr04_last_tick_read > HCSR04_TIMEOUT_ECO_MS);
+			&& ((HAL_GetTick() - hcsr04_start_tick) > HCSR04_TIMEOUT_ECO_MS);
 
 	return is_timeout;
 }
@@ -151,11 +167,11 @@ BSP_State BSP_DISTANCIA_Reset() {
 		Error_Handler();
 	}
 
-	hcsr04_is_measurement = 0;
+	hcsr04_is_measurement = false;
 	hcsr04_last_tick_read = HAL_GetTick();
 
 	// Limpiar channel del timer
-	TIM_HandleTypeDef* 	htim =((HCSR04_HandleTypeDef*)APP_distancia)->htim;
+	TIM_HandleTypeDef* 	htim = ((HCSR04_HandleTypeDef*)APP_distancia)->htim;
 	uint32_t            chanel = ((HCSR04_HandleTypeDef*)APP_distancia)->IC_Channel;
 	if (HAL_TIM_IC_Stop_IT(htim, chanel) != HAL_OK) {
 		return BSP_ERROR;
@@ -164,45 +180,130 @@ BSP_State BSP_DISTANCIA_Reset() {
 	return BSP_OK;
 }
 
+void BSP_led_distancia(float distancia, float centro_viga, float error_tolerable) {
+	if (distancia <= centro_viga + error_tolerable && distancia >= centro_viga - error_tolerable) {
+		HAL_GPIO_WritePin(GPIOD, LD3_Pin, GPIO_PIN_RESET);
+		HAL_GPIO_WritePin(GPIOD, LD6_Pin, GPIO_PIN_RESET);
+
+		HAL_GPIO_WritePin(GPIOD, LD4_Pin, GPIO_PIN_SET);
+		HAL_GPIO_WritePin(GPIOD, LD5_Pin, GPIO_PIN_SET);
+	} else if (distancia < centro_viga - error_tolerable) {
+		HAL_GPIO_WritePin(GPIOD, LD6_Pin, GPIO_PIN_RESET);
+		HAL_GPIO_WritePin(GPIOD, LD4_Pin, GPIO_PIN_RESET);
+		HAL_GPIO_WritePin(GPIOD, LD5_Pin, GPIO_PIN_RESET);
+
+		HAL_GPIO_WritePin(GPIOD, LD3_Pin, GPIO_PIN_SET);
+	} else if (distancia > centro_viga + error_tolerable) {
+		HAL_GPIO_WritePin(GPIOD, LD3_Pin, GPIO_PIN_RESET);
+		HAL_GPIO_WritePin(GPIOD, LD4_Pin, GPIO_PIN_RESET);
+		HAL_GPIO_WritePin(GPIOD, LD5_Pin, GPIO_PIN_RESET);
+
+		HAL_GPIO_WritePin(GPIOD, LD6_Pin, GPIO_PIN_SET);
+	}
+}
+
+bool USB_CMDIsReady() {
+	if (usb_cmd_ready) {
+		usb_cmd_ready = 0U;
+
+		return true;
+	}
+
+	return false;
+}
+
+void USB_ChangeCteKForPID(float *kp_curr, float *ki_curr, float *kd_curr) {
+	char tx_msg[96];
+	float val;
+	float k1, k2, k3;
+	int len = 0;
+
+	if (sscanf(usb_cmd_line, "KP:%f", &val) == 1) {
+		*kp_curr = val;
+		len = snprintf(tx_msg, sizeof(tx_msg), "#OK KP=%.4f\r\n", *kp_curr);
+	} else if (sscanf(usb_cmd_line, "KI:%f", &val) == 1)	{
+		*ki_curr = val;
+		len = snprintf(tx_msg, sizeof(tx_msg), "#OK KI=%.4f\r\n", *ki_curr);
+	} else if (sscanf(usb_cmd_line, "KD:%f", &val) == 1)	{
+		*kd_curr = val;
+		len = snprintf(tx_msg, sizeof(tx_msg), "#OK KD=%.4f\r\n", *kd_curr);
+	} else if (sscanf(usb_cmd_line, "PID:%f,%f,%f", &k1, &k2, &k3) == 3) {
+		*kp_curr = k1;
+		*ki_curr = k2;
+		*kd_curr = k3;
+		len = snprintf(tx_msg, sizeof(tx_msg),
+					   "#OK KP=%.4f KI=%.4f KD=%.4f\r\n",
+					   *kp_curr, *ki_curr, *kd_curr);
+	} else {
+		len = snprintf(tx_msg, sizeof(tx_msg), "#ERR CMD desconocido: %s\r\n", usb_cmd_line);
+	}
+
+	if (len > 0) {
+		CDC_Transmit_FS((uint8_t *)tx_msg, (uint16_t)len);
+	}
+}
+
+void USB_SendData(float distancia_cm, float distancia_cm_filtrada, float angulo_servo) {
+	uint32_t curr_tick = HAL_GetTick();
+	if ((curr_tick - last_tick_telemetria) >= TELEMETRIA_MS) {
+		last_tick_telemetria = curr_tick;
+
+		char tx_buf[96];
+		int len = snprintf(tx_buf, sizeof(tx_buf),
+						   "%.2f,%.2f,%.1f\r\n",
+						   distancia_cm,
+						   distancia_cm_filtrada,
+						   angulo_servo);
+		if (len > 0) {
+			CDC_Transmit_FS((uint8_t *)tx_buf, (uint16_t)len);
+		}
+	}
+}
+
 /**
   * @brief System Clock Configuration
   * @retval None
   */
 void SystemClock_Config(void)
 {
-  RCC_OscInitTypeDef RCC_OscInitStruct = {0};
-  RCC_ClkInitTypeDef RCC_ClkInitStruct = {0};
+	RCC_OscInitTypeDef RCC_OscInitStruct = {0};
+	RCC_ClkInitTypeDef RCC_ClkInitStruct = {0};
 
-  /** Configure the main internal regulator output voltage
-  */
-  __HAL_RCC_PWR_CLK_ENABLE();
-  __HAL_PWR_VOLTAGESCALING_CONFIG(PWR_REGULATOR_VOLTAGE_SCALE1);
+	/** Configure the main internal regulator output voltage
+	 */
+	__HAL_RCC_PWR_CLK_ENABLE();
+	__HAL_PWR_VOLTAGESCALING_CONFIG(PWR_REGULATOR_VOLTAGE_SCALE1);
 
-  /** Initializes the RCC Oscillators according to the specified parameters
-  * in the RCC_OscInitTypeDef structure.
-  */
-  RCC_OscInitStruct.OscillatorType = RCC_OSCILLATORTYPE_HSI;
-  RCC_OscInitStruct.HSIState = RCC_HSI_ON;
-  RCC_OscInitStruct.HSICalibrationValue = RCC_HSICALIBRATION_DEFAULT;
-  RCC_OscInitStruct.PLL.PLLState = RCC_PLL_NONE;
-  if (HAL_RCC_OscConfig(&RCC_OscInitStruct) != HAL_OK)
-  {
-    Error_Handler();
-  }
+	/** Initializes the RCC Oscillators according to the specified parameters
+	 * in the RCC_OscInitTypeDef structure.
+	 */
+	RCC_OscInitStruct.OscillatorType = RCC_OSCILLATORTYPE_HSI | RCC_OSCILLATORTYPE_HSE;
+	RCC_OscInitStruct.HSEState = RCC_HSE_ON;
+	RCC_OscInitStruct.HSIState = RCC_HSI_ON;
+	RCC_OscInitStruct.HSICalibrationValue = RCC_HSICALIBRATION_DEFAULT;
+	RCC_OscInitStruct.PLL.PLLState = RCC_PLL_ON;
+	RCC_OscInitStruct.PLL.PLLSource = RCC_PLLSOURCE_HSE;
+	RCC_OscInitStruct.PLL.PLLM = 4;
+	RCC_OscInitStruct.PLL.PLLN = 72;
+	RCC_OscInitStruct.PLL.PLLP = RCC_PLLP_DIV4;
+	RCC_OscInitStruct.PLL.PLLQ = 3;
+	if (HAL_RCC_OscConfig(&RCC_OscInitStruct) != HAL_OK)
+	{
+		Error_Handler();
+	}
 
-  /** Initializes the CPU, AHB and APB buses clocks
-  */
-  RCC_ClkInitStruct.ClockType = RCC_CLOCKTYPE_HCLK|RCC_CLOCKTYPE_SYSCLK
-                              |RCC_CLOCKTYPE_PCLK1|RCC_CLOCKTYPE_PCLK2;
-  RCC_ClkInitStruct.SYSCLKSource = RCC_SYSCLKSOURCE_HSI;
-  RCC_ClkInitStruct.AHBCLKDivider = RCC_SYSCLK_DIV1;
-  RCC_ClkInitStruct.APB1CLKDivider = RCC_HCLK_DIV4;
-  RCC_ClkInitStruct.APB2CLKDivider = RCC_HCLK_DIV2;
+	/** Initializes the CPU, AHB and APB buses clocks
+	 */
+	RCC_ClkInitStruct.ClockType = RCC_CLOCKTYPE_HCLK | RCC_CLOCKTYPE_SYSCLK | RCC_CLOCKTYPE_PCLK1 | RCC_CLOCKTYPE_PCLK2;
+	RCC_ClkInitStruct.SYSCLKSource = RCC_SYSCLKSOURCE_HSI;
+	RCC_ClkInitStruct.AHBCLKDivider = RCC_SYSCLK_DIV1;
+	RCC_ClkInitStruct.APB1CLKDivider = RCC_HCLK_DIV4;
+	RCC_ClkInitStruct.APB2CLKDivider = RCC_HCLK_DIV2;
 
-  if (HAL_RCC_ClockConfig(&RCC_ClkInitStruct, FLASH_LATENCY_0) != HAL_OK)
-  {
-    Error_Handler();
-  }
+	if (HAL_RCC_ClockConfig(&RCC_ClkInitStruct, FLASH_LATENCY_0) != HAL_OK)
+	{
+		Error_Handler();
+	}
 }
 
 // Callback para realizar las mediciones del medidor de distancia
@@ -218,25 +319,27 @@ void HAL_TIM_IC_CaptureCallback(TIM_HandleTypeDef *htim) {
   */
 void Error_Handler(void)
 {
-  /* User can add his own implementation to report the HAL error return state */
-  __disable_irq();
-  while (1)
-  {
-  }
+	/* USER CODE BEGIN Error_Handler_Debug */
+	/* User can add his own implementation to report the HAL error return state */
+	__disable_irq();
+	while (1)
+	{
+	}
+	/* USER CODE END Error_Handler_Debug */
 }
 #ifdef USE_FULL_ASSERT
 /**
-  * @brief  Reports the name of the source file and the source line number
-  *         where the assert_param error has occurred.
-  * @param  file: pointer to the source file name
-  * @param  line: assert_param error line source number
-  * @retval None
-  */
+ * @brief  Reports the name of the source file and the source line number
+ *         where the assert_param error has occurred.
+ * @param  file: pointer to the source file name
+ * @param  line: assert_param error line source number
+ * @retval None
+ */
 void assert_failed(uint8_t *file, uint32_t line)
 {
-  /* User can add his own implementation to report the file name and line number,
-     ex: printf("Wrong parameters value: file %s on line %d\r\n", file, line) */
+	/* USER CODE BEGIN 6 */
+	/* User can add his own implementation to report the file name and line number,
+	   ex: printf("Wrong parameters value: file %s on line %d\r\n", file, line) */
+	/* USER CODE END 6 */
 }
 #endif /* USE_FULL_ASSERT */
-
-
