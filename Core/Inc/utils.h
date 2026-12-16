@@ -3,7 +3,7 @@
 
 #define BEAM_MIN_CM 1.5f
 #define BEAM_MAX_CM 50.5f
-#define EMA_ALPHA 0.45f /* entre 0.35 y 0.60 */
+#define EMA_ALPHA 0.35f
 
 float filter_distance_cm(float raw_cm);
 
