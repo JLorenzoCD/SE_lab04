@@ -24,7 +24,6 @@ extern Distancia APP_distancia;
 #define SG90_MAX_ANGLE 270
 #define SG90_PWM_MIN_PULSE 500
 #define SG90_PWM_MAX_PULSE 2500
-#define SG90_DELAY_IN_MS_PER_DEGREE 12
 
 #define TELEMETRIA_MS 500
 
@@ -98,12 +97,12 @@ bool BSP_MOTOR_IsMoving() {
 	return is_moving;
 }
 
-void BSP_MOTOR_SetAngle(uint16_t angle) {
+void BSP_MOTOR_SetAngle(uint16_t angle, uint16_t speed_ms) {
 	if (APP_motor == NULL) {
 		Error_Handler();
 	}
 
-	SG90_Set_Angle_Target((SG90_HandleTypeDef*)APP_motor, angle, SG90_DELAY_IN_MS_PER_DEGREE);
+	SG90_Set_Angle_Target((SG90_HandleTypeDef*)APP_motor, angle, speed_ms);
 }
 
 // Funciones utilizadas para el medidor de distancia ultrasonico HC-SR04

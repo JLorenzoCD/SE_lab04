@@ -41,7 +41,7 @@ void PID_SetTunings(PID_Controller *pid, float kp, float ki, float kd) {
 
 float PID_Compute(PID_Controller *pid, float curr_position) {
 	// Error actual
-    float error = pid->target - curr_position;
+    float error = curr_position - pid->target;
 
     // Término Proporcional
     float p = pid->kp * error;

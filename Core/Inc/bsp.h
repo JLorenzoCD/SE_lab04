@@ -18,7 +18,7 @@ BSP_State BSP_Init();
 
 void BSP_MOTOR_Update();
 bool BSP_MOTOR_IsMoving();
-void BSP_MOTOR_SetAngle(uint16_t angle);
+void BSP_MOTOR_SetAngle(uint16_t angle, uint16_t speed_ms);
 
 bool BSP_DISTANCIA_CanMeasure();
 void BSP_DISTANCIA_StartMeasurement();

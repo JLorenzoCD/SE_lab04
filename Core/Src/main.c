@@ -9,32 +9,27 @@
 #define VIGA_MIN_DEG 80.0f
 #define VIGA_MAX_DEG 250.0f
 
-#define VIGA_CENTRO 27.0f // 25cm + 2cm (viga mas parte del apollo negro)
-#define ERROR_RANGO_CENTRO 1.5f
+#define VIGA_CENTRO 28.0f
+#define ERROR_RANGO_CENTRO 0.5f
+
+#define MOTOR_DELAY_IN_MS_PER_DEGREE 10
 
 Motor APP_motor = NULL;
 Distancia APP_distancia = NULL;
 PID_Controller APP_pid;
 
-// K_u >= -3.2, oscilacion de aprox 5.58 ~ 6 seg
-float kp = -1.92f;
-float ki = -0.663f;
-float kd = -1.39f;
-
 float distancia_cm = 0.0f;
 float distancia_cm_filtrada = 0.0f;
 float angulo_servo = 0.0f;
-
-bool is_ball_in_center_range(float distancia);
-bool is_servo_angle_near_horizontal(float angulo_servo);
 
 int main(void)
 {
 	BSP_Init();
 
+	// K_u == 2.65, T_u ~ 7 seg => 1.59f, 0.46f, 1.40f
 	PID_Init(
 		&APP_pid,
-		kp, ki, kd,
+		1.59f, 0.60f, 1.30f,
 		0.06f, // El tiempo de muestreo del sensor de distancia es de 60ms
 		VIGA_MIN_DEG - VIGA_HORIZON_DEG, VIGA_MAX_DEG - VIGA_HORIZON_DEG,
 		-60.0f, 60.0f);
@@ -64,14 +59,7 @@ int main(void)
 				angulo_servo = VIGA_MAX_DEG;
 			}
 
-			if (
-				is_ball_in_center_range(distancia_cm_filtrada) &&
-				is_servo_angle_near_horizontal(angulo_servo)
-			) {
-				// Si la bola esta estable en el centro, entonces dejo estable la viga
-				angulo_servo = VIGA_HORIZON_DEG;
-			}
-			BSP_MOTOR_SetAngle((uint16_t)angulo_servo);
+			BSP_MOTOR_SetAngle((uint16_t)angulo_servo, MOTOR_DELAY_IN_MS_PER_DEGREE);
 
 			// Puesto para poder darme una idea visual de si la bola esta ~ en el centro
 			BSP_led_distancia(distancia_cm_filtrada, VIGA_CENTRO, ERROR_RANGO_CENTRO);
@@ -82,31 +70,8 @@ int main(void)
 
 		// En caso de conectar el USB, se puede enviar y recibir info
 		if (USB_CMDIsReady()) {
-			USB_ChangeCteKForPID(&kp, &ki, &kd);
+			USB_ChangeCteKForPID(&APP_pid.kp, &APP_pid.ki, &APP_pid.kd);
 		}
 		USB_SendData(distancia_cm, distancia_cm_filtrada, angulo_servo);
 	}
-}
-
-bool is_ball_in_center_range(float distancia) {
-	if (
-		distancia >= VIGA_CENTRO - ERROR_RANGO_CENTRO &&
-		distancia <= VIGA_CENTRO + ERROR_RANGO_CENTRO
-	) {
-		return true;
-	}
-
-	return false;
-}
-
-bool is_servo_angle_near_horizontal(float angulo_servo) {
-	// El angulo horizontal es mas o menos 160° - 170°
-	if (
-		angulo_servo >= VIGA_HORIZON_DEG - 5.0f &&
-		angulo_servo <= VIGA_HORIZON_DEG + 5.0f
-	) {
-		return true;
-	}
-
-	return false;
 }

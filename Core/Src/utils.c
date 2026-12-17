@@ -31,19 +31,6 @@ float filter_distance_cm(float raw_cm) {
         return (raw_cm < BEAM_MIN_CM) ? BEAM_MIN_CM : BEAM_MAX_CM;
     }
 
-    // Limitar salto brusco respecto a la última lectura válida
-    // float gated_raw = raw_cm;
-    // if (dist_filter.has_last_valid) {
-    //     float diff = gated_raw - dist_filter.last_valid_raw;
-    //     if (diff > MAX_STEP_CM) {
-    //         gated_raw = dist_filter.last_valid_raw + MAX_STEP_CM;
-    //     } else if (diff < -MAX_STEP_CM) {
-    //         gated_raw = dist_filter.last_valid_raw - MAX_STEP_CM;
-    //     }
-    // }
-    // dist_filter.last_valid_raw = gated_raw;
-    // dist_filter.has_last_valid = true;
-
     // Mediana móvil de 3 muestras
     dist_filter.buf[dist_filter.idx] = raw_cm;
     dist_filter.idx = (dist_filter.idx + 1U) % 3U;
